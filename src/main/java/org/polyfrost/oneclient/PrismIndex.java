@@ -69,18 +69,20 @@ final class PrismIndex {
         return new Entry(path, filename, hashFormat, hash, project, locked);
     }
 
-    /** Returns null when the version does not list the jar, so there is nothing true to say about it. */
+    /** Describes the version's main file when the jar is another build of it. Returns null when the version has no files. */
     static String write(String filename, String sha1, JsonObject version, JsonObject project, boolean locked) {
-        JsonObject file = null;
+        JsonObject file = null, main = null;
         if (version.get("files") instanceof JsonArray files) {
             for (JsonElement element : files) {
                 JsonObject candidate = element.getAsJsonObject();
                 if (candidate.get("hashes") instanceof JsonObject hashes && sha1.equalsIgnoreCase(string(hashes, "sha1"))) file = candidate;
+                if (main == null || "true".equals(string(candidate, "primary"))) main = candidate;
             }
         }
+        if (file == null) file = main;
         String id = string(version, "id"), projectId = string(version, "project_id");
-        if (file == null || id == null || projectId == null) return null;
-        String sha512 = string(file.getAsJsonObject("hashes"), "sha512");
+        if (file == null || id == null || projectId == null || !(file.get("hashes") instanceof JsonObject hashes)) return null;
+        String sha512 = string(hashes, "sha512");
         String title = string(project, "title");
 
         StringBuilder toml = new StringBuilder();
@@ -97,11 +99,20 @@ final class PrismIndex {
         line(toml, "mode", quote("url"));
         line(toml, "url", quote(string(file, "url")));
         line(toml, "hash-format", quote(sha512 == null ? "sha1" : "sha512"));
-        line(toml, "hash", quote(sha512 == null ? sha1 : sha512));
+        line(toml, "hash", quote(sha512 == null ? string(hashes, "sha1") : sha512));
         toml.append("\n[update.modrinth]\n");
         line(toml, "mod-id", quote(projectId));
         line(toml, "version", quote(id));
         return toml.toString();
+    }
+
+    /** Whether two version numbers name the same release: v1.2.0, 1.2.0 and 1.2.0+mc1.8.9 do, 1.2.0-beta does not. */
+    static boolean sameVersion(String one, String other) {
+        return one != null && other != null && release(one).equalsIgnoreCase(release(other));
+    }
+
+    private static String release(String version) {
+        return version.strip().replaceFirst("^[vV](?=\\d)", "").replaceFirst("\\+.*$", "");
     }
 
     private static void line(StringBuilder toml, String key, String value) {

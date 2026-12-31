@@ -5,7 +5,9 @@ import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PrismIndexTest {
     private static JsonObject json(String text) {
@@ -39,7 +41,18 @@ class PrismIndexTest {
             mod-id = "P"
             version = "V"
             """, PrismIndex.write("a+1.jar", "aa", version, project, false));
-        assertNull(PrismIndex.write("a.jar", "cc", version, project, false));
+        String other = PrismIndex.write("own-build.jar", "cc", version, project, false);
+        assertTrue(other.contains("filename = \"own-build.jar\"") && other.contains("hash = \"no\""), "another build gets the version's main file");
+        assertNull(PrismIndex.write("a.jar", "cc", json("{'id':'V','project_id':'P','files':[]}"), project, false));
+    }
+
+    @Test
+    void comparesVersionsWithoutTheirDecoration() {
+        assertTrue(PrismIndex.sameVersion("0.1.0", "v0.1.0"));
+        assertTrue(PrismIndex.sameVersion("1.2.0+c8b8986", "1.2.0"));
+        assertFalse(PrismIndex.sameVersion("1.0.0-alpha.11+1.8.9", "v1.0.0"));
+        assertFalse(PrismIndex.sameVersion("1.2.0", "1.2.1"));
+        assertFalse(PrismIndex.sameVersion("1.2.0", null));
     }
 
     @Test

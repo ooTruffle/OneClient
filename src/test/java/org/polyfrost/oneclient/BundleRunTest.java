@@ -2344,4 +2344,39 @@ class BundleRunTest {
         updater = run(true);
         assertEquals(1, updater.snapshot(false).userUpdates().size(), "a switched off mod on its own still gets updates");
     }
+
+    private void serveVersionMatch(String mc) {
+        routes.put("/v2/projects", ("[{\"id\":\"P\",\"slug\":\"mine\",\"title\":\"Mine\",\"loaders\":[\"" + UserModUpdater.LOADER
+            + "\"],\"game_versions\":[\"" + mc + "\"]}]").getBytes(StandardCharsets.UTF_8));
+        serveProject("P", Stream.of("v2", "v1").map(v -> "{\"id\":\"" + v + "\",\"project_id\":\"P\",\"version_number\":\"" + v
+            + "\",\"files\":[{\"hashes\":{\"sha1\":\"official\"},\"url\":\"https://cdn/x.jar\",\"primary\":true}]}").toArray(String[]::new));
+    }
+
+    @Test
+    void anotherBuildOfAModrinthVersionIsMatchedByIdAndVersion() throws Exception {
+        prism();
+        userJar();
+        serveVersionMatch(MC);
+        run(true);
+        assertEquals("mine.jar", indexed("mine").filename());
+        assertEquals("official", indexed("mine").hash());
+        assertTrue(Files.readString(index("mine")).contains("version = \"v1\""));
+        String written = Files.readString(index("mine"));
+        run(true);
+        assertEquals(written, Files.readString(index("mine")));
+        assertEquals(1, hits("/v2/project/P/version"), "it is not looked up again");
+    }
+
+    @Test
+    void aModForAnotherMinecraftVersionOrReleaseIsNotMatched() throws Exception {
+        prism();
+        userJar();
+        serveVersionMatch("1.0");
+        run(true);
+        assertEquals(Set.of(), indexFiles());
+        serveVersionMatch(MC);
+        Files.write(mods("mine.jar"), jar("mine", "3"));
+        run(true);
+        assertEquals(Set.of(), indexFiles());
+    }
 }

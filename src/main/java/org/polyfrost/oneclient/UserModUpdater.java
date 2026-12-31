@@ -125,13 +125,16 @@ public final class UserModUpdater {
     Staged download(Dependency dependency, String mcVersion, Path staging) throws IOException, InterruptedException {
         if (dependency.version() != null) return download(get("/v2/version/" + dependency.version()).getAsJsonObject(), staging);
         JsonObject newest = null;
-        for (JsonElement e : get("/v2/project/" + dependency.project() + "/version?loaders=" + jsonList(LOADER)
-            + "&game_versions=" + jsonList(mcVersion)).getAsJsonArray()) {
+        for (JsonElement e : versions(dependency.project(), mcVersion)) {
             JsonObject version = e.getAsJsonObject();
             if (newest == null || NEWEST_RELEASE.compare(version, newest) > 0) newest = version;
         }
         if (newest == null) throw new IOException("No version of " + dependency.project() + " for " + mcVersion);
         return download(newest, staging);
+    }
+
+    JsonArray versions(String project, String mcVersion) throws IOException, InterruptedException {
+        return get("/v2/project/" + project + "/version?loaders=" + jsonList(LOADER) + "&game_versions=" + jsonList(mcVersion)).getAsJsonArray();
     }
 
     private JsonElement get(String path) throws IOException, InterruptedException {

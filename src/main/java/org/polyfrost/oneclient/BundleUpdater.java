@@ -1088,6 +1088,18 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         if (!unknown.isEmpty()) {
             JsonObject versions = modrinthVersions(unknown);
             unknown.forEach(sha1 -> versionsBySha1.put(sha1, versions.get(sha1) instanceof JsonObject version ? version : null));
+            Map<String, Path> unlisted = new LinkedHashMap<>();
+            for (String name : names) {
+                String sha1 = mods.get(jars.get(name));
+                if (unknown.contains(sha1) && versionsBySha1.get(sha1) == null) unlisted.put(sha1, content(jars.get(name)));
+            }
+            try {
+                matchByVersion(unlisted);
+            } catch (Exception e) {
+                unlisted.keySet().forEach(sha1 -> versionsBySha1.remove(sha1, null));
+                if (e instanceof InterruptedException) throw e;
+                LOG.warn("Could not look up mods Modrinth has no such file of; trying again next check", e);
+            }
         }
         Map<String, JsonObject> found = new LinkedHashMap<>();
         for (String name : names) {
@@ -1127,6 +1139,40 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
             old.forEach(e -> dropped.add(e.path()));
             dropped.remove(path);
         }
+    }
+
+    /** Finds jars that are another build of a version on Modrinth, by mod id and version number. */
+    private void matchByVersion(Map<String, Path> jars) throws Exception {
+        Map<String, String[]> own = new LinkedHashMap<>();
+        jars.forEach((sha1, jar) -> {
+            String[] mod = modIdAndVersion(jar);
+            if (mod != null && !mod[1].isEmpty()) own.put(sha1, mod);
+        });
+        List<String> ids = own.values().stream().map(mod -> mod[0]).distinct().toList();
+        for (int i = 0; i < ids.size(); i += ProjectInfo.IDS_PER_REQUEST) {
+            List<String> batch = ids.subList(i, Math.min(ids.size(), i + ProjectInfo.IDS_PER_REQUEST));
+            for (JsonElement element : ProjectInfo.get(modrinthApi, "/v2/projects", batch).getAsJsonArray()) {
+                JsonObject project = element.getAsJsonObject();
+                String slug = string(project, "slug");
+                if (slug == null || !lists(project, "loaders", UserModUpdater.LOADER) || !lists(project, "game_versions", mcVersion)) continue;
+                List<String> matching = own.keySet().stream().filter(sha1 -> own.get(sha1)[0].equalsIgnoreCase(slug)).toList();
+                if (matching.isEmpty()) continue;
+                for (JsonElement candidate : userMods.versions(string(project, "id"), mcVersion)) {
+                    JsonObject version = candidate.getAsJsonObject();
+                    for (String sha1 : matching) {
+                        if (PrismIndex.sameVersion(own.get(sha1)[1], string(version, "version_number"))) versionsBySha1.putIfAbsent(sha1, version);
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean lists(JsonObject json, String member, String value) {
+        if (!(json.get(member) instanceof JsonArray array)) return false;
+        for (JsonElement element : array) {
+            if (value.equals(element.getAsString())) return true;
+        }
+        return false;
     }
 
     private static String indexPath(String slug, List<PrismIndex.Entry> entries) {
