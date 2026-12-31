@@ -7,6 +7,7 @@ Keeps the OneClient mod bundles up to date from inside the game, the same way th
 - Turn single bundle mods off, delete them or restore them; turned-off mods keep getting updates
 - Checks the mods you added yourself for updates on Modrinth: ask, update automatically, or skip
 - Never re-adds a mod you deleted, and follows jars you rename, replace or delete by hand
+- Keeps the mod metadata of Prism Launcher and its forks right, so they show where each Modrinth mod came from
 - Opens from the PolyPlus main menu, or from a button on the title screen without PolyPlus
 
 Changes load on the next restart. On Windows, old jars the game has open are replaced after it closes.

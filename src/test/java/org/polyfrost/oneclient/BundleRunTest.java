@@ -2170,4 +2170,155 @@ class BundleRunTest {
         service.start().join();
         assertEquals(List.of(), service.snapshot().userUpdates(), "a jar that changed drops its update");
     }
+
+    private Path index(String name) {
+        return mods(".index").resolve(name + ".pw.toml");
+    }
+
+    private PrismIndex.Entry indexed(String name) throws IOException {
+        return PrismIndex.read(name, Files.readString(index(name)));
+    }
+
+    private Set<String> indexFiles() throws IOException {
+        try (Stream<Path> files = Files.list(mods(".index"))) {
+            return files.map(file -> file.getFileName().toString()).collect(Collectors.toSet());
+        }
+    }
+
+    private void prism() throws IOException {
+        Files.createDirectories(mods(".index"));
+    }
+
+    private static String known(byte[] jar, String project, String id) throws Exception {
+        return "\"" + sha1(jar) + "\":{\"id\":\"" + id + "\",\"project_id\":\"" + project + "\",\"version_number\":\"1\","
+            + "\"date_published\":\"2025-01-01T00:00:00Z\",\"files\":[{\"hashes\":{\"sha1\":\"" + sha1(jar) + "\"},\"url\":\"https://cdn/x.jar\"}]}";
+    }
+
+    private void serveSlugs(String... projects) {
+        routes.put("/v2/projects", Stream.of(projects).map(p -> "{\"id\":\"" + p + "\",\"slug\":\"" + p.toLowerCase() + "-slug\",\"title\":\"" + p + "\"}")
+            .collect(Collectors.joining(",", "[", "]")).getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void theLaunchersMetadataFollowsABundleModThroughItsLife() throws Exception {
+        prism();
+        byte[] one = jar("a", "1"), two = jar("a", "2");
+        serveInstalled(known(one, "A", "v1"), known(two, "A", "v2"));
+        serveSlugs("A");
+        publish("one.mrpack", new Shipped("mods/a-1.jar", "a", one, true, "A", true));
+        run(true);
+        assertEquals("a-1.jar", indexed("a-slug").filename());
+        assertEquals("A", indexed("a-slug").project());
+        assertTrue(Files.readString(index("a-slug")).contains("version = \"v1\""));
+
+        etag = "\"v2\"";
+        publish("two.mrpack", new Shipped("mods/a-2.jar", "a", two, true, "A", true));
+        BundleUpdater updater = run(true);
+        assertEquals(Set.of("a-slug.pw.toml"), indexFiles());
+        assertEquals("a-2.jar", indexed("a-slug").filename());
+        assertTrue(Files.readString(index("a-slug")).contains("version = \"v2\""));
+
+        updater.choose(BUNDLE, "m:modrinth:A", Choice.DISABLED);
+        updater.run(false);
+        assertTrue(Files.exists(mods("a-2.jar.disabled")));
+        assertEquals("a-2.jar", indexed("a-slug").filename(), "the launcher finds a switched off jar by its enabled name");
+
+        updater.choose(BUNDLE, "m:modrinth:A", Choice.REMOVED);
+        updater.run(false);
+        assertFalse(Files.exists(mods("a-2.jar.disabled")));
+        assertEquals(Set.of(), indexFiles());
+    }
+
+    @Test
+    void theLaunchersMetadataWaitsForALockedJar() throws Exception {
+        prism();
+        byte[] one = jar("a", "1"), two = jar("a", "2");
+        serveInstalled(known(one, "A", "v1"), known(two, "A", "v2"));
+        serveSlugs("A");
+        publish("one.mrpack", new Shipped("mods/a-1.jar", "a", one, true, "A", true));
+        run(true);
+        etag = "\"v2\"";
+        publish("two.mrpack", new Shipped("mods/a-2.jar", "a", two, true, "A", true));
+        BundleUpdater updater = updater();
+        updater.locked = mods("a-1.jar")::equals;
+        updater.run(true);
+        assertTrue(Files.exists(mods("a-1.jar")));
+        assertEquals("a-1.jar", indexed("a-slug").filename(), "it still describes the jar that is there");
+
+        exit(updater, path -> false);
+        assertFalse(Files.exists(mods("a-1.jar")));
+        assertTrue(Files.exists(mods("a-2.jar")));
+        assertEquals("a-2.jar", indexed("a-slug").filename());
+        assertEquals(Set.of("a-slug.pw.toml"), indexFiles());
+    }
+
+    @Test
+    void aUserUpdateReplacesTheMetadataTheLauncherWrote() throws Exception {
+        prism();
+        byte[] mine = userJar(), newer = serveUserUpdate(mine);
+        serveInstalled(known(mine, "P", "v1"), known(newer, "P", "v2"));
+        serveSlugs("P");
+        Files.writeString(index("old-name"), "filename = 'mine.jar'\nx-prismlauncher-lock-update = true\n[download]\nhash-format = 'sha1'\nhash = '"
+            + sha1(mine) + "'\n[update.modrinth]\nmod-id = 'P'\n");
+        BundleUpdater updater = run(true);
+        assertEquals("mine.jar", indexed("old-name").filename(), "metadata that is right is left alone");
+        updater.applyUserUpdates(List.of(sha1(mine)));
+        assertEquals(Set.of("p-slug.pw.toml"), indexFiles());
+        assertEquals("mine-2.jar", indexed("p-slug").filename());
+        assertTrue(indexed("p-slug").locked(), "the player's launcher setting is kept");
+    }
+
+    @Test
+    void metadataForOtherModsIsLeftAlone() throws Exception {
+        prism();
+        byte[] mine = userJar();
+        serveInstalled(known(mine, "P", "v1"));
+        serveSlugs("P");
+        String curse = "filename = 'mine.jar'\n[download]\nhash-format = 'murmur2'\nhash = '1'\nmode = 'metadata:curseforge'\n[update.curseforge]\nfile-id = 1\nproject-id = 2\n";
+        String orphan = "filename = 'gone.jar'\n[download]\n[update.modrinth]\nmod-id = 'X'\n";
+        Files.writeString(index("curse"), curse);
+        Files.writeString(index("orphan"), orphan);
+        run(true);
+        assertEquals(curse, Files.readString(index("curse")));
+        assertEquals(orphan, Files.readString(index("orphan")));
+        assertEquals(Set.of("curse.pw.toml", "orphan.pw.toml"), indexFiles(), "a jar Modrinth does not know gets none");
+    }
+
+    @Test
+    void twoVersionsOfAModGetMetadataEach() throws Exception {
+        prism();
+        byte[] on = userJar(), off = jar("mine", "0");
+        Files.write(mods("a-mine-0.jar.disabled"), off);
+        serveInstalled(known(on, "P", "v1"), known(off, "P", "v0"));
+        serveSlugs("P");
+        run(true);
+        assertEquals("mine.jar", indexed("p-slug").filename());
+        assertEquals("a-mine-0.jar", indexed("p-slug-v0").filename());
+    }
+
+    @Test
+    void unreachableModrinthLeavesModsWorkingAndMetadataForLater() throws Exception {
+        prism();
+        byte[] mine = userJar();
+        serveInstalled(known(mine, "P", "v1"));
+        run(true);
+        assertTrue(Files.exists(mods("a.jar")));
+        assertEquals(Set.of(), indexFiles());
+        serveSlugs("P");
+        run(true);
+        assertEquals("mine.jar", indexed("p-slug").filename());
+    }
+
+    @Test
+    void otherLaunchersGetNoMetadata() throws Exception {
+        byte[] mine = userJar();
+        serveInstalled(known(mine, "P", "v1"));
+        serveSlugs("P");
+        run(true);
+        assertFalse(Files.exists(mods(".index")));
+        Path instance = Files.createDirectories(game.resolve("instance/minecraft"));
+        assertFalse(PrismIndex.usedBy(instance));
+        Files.writeString(game.resolve("instance/instance.cfg"), "");
+        assertTrue(PrismIndex.usedBy(instance));
+    }
 }

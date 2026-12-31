@@ -30,6 +30,7 @@ final class State {
     Map<String, String> declinedUpdates = new TreeMap<>();
     List<UserUpdate> userUpdates = new ArrayList<>();
     long lastCheck;
+    Map<String, String> indexed = new TreeMap<>();
 
     void fill() {
         if (files == null) files = new TreeMap<>();
@@ -42,6 +43,7 @@ final class State {
         if (pending == null) pending = new ConcurrentSkipListMap<>();
         if (declinedUpdates == null) declinedUpdates = new TreeMap<>();
         if (typeOptOuts == null) typeOptOuts = new TreeMap<>();
+        if (indexed == null) indexed = new TreeMap<>();
         if (userUpdates == null) userUpdates = new ArrayList<>();
     }
 

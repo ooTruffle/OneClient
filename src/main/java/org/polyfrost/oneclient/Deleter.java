@@ -26,6 +26,7 @@ public final class Deleter {
     static final String DIR = ".bundleupdater";
     static final String STAGING = "staging";
     static final String LIST = "pending.txt";
+    static final String INDEX = "mods/.index";
     private static final int TRIES = 4;
     private static final String NONE = "-";
 
@@ -57,7 +58,8 @@ public final class Deleter {
         try {
             boolean modsReady = prepare(game, left, locked, prepared, log);
             List<String> order = left.keySet().stream().filter(path -> modsReady || !inMods(path))
-                .sorted(Comparator.comparingInt(path -> rank(left.get(path)))).toList();
+                // the launcher deletes metadata it sees before its jar
+                .sorted(Comparator.comparingInt((String path) -> rank(left.get(path))).thenComparing(Deleter::inIndex)).toList();
             for (String path : order) {
                 Pending next = left.get(path);
                 if (next == null) continue;
@@ -91,7 +93,7 @@ public final class Deleter {
             for (Map.Entry<String, Pending> entry : left.entrySet()) {
                 Pending next = entry.getValue();
                 Path file = game.resolve(entry.getKey());
-                if (!inMods(entry.getKey()) || next.want() == null || locked.test(file)) continue;
+                if (!inMods(entry.getKey()) || inIndex(entry.getKey()) || next.want() == null || locked.test(file)) continue;
                 String disk = sha1(file);
                 if (Objects.equals(disk, next.want()) || !Objects.equals(disk, next.expect())) continue;
                 Path temp = temp(file);
@@ -110,6 +112,10 @@ public final class Deleter {
 
     private static boolean inMods(String path) {
         return path.startsWith("mods/");
+    }
+
+    private static boolean inIndex(String path) {
+        return path.startsWith(INDEX + "/");
     }
 
     private static Path temp(Path file) {

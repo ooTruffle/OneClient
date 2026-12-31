@@ -25,7 +25,7 @@ import java.util.TreeMap;
 
 final class ProjectInfo {
     private static final Logger LOG = LoggerFactory.getLogger("BundleUpdater");
-    private static final int IDS_PER_REQUEST = 100;
+    static final int IDS_PER_REQUEST = 100;
 
     record Info(String name, String description, String icon, List<String> authors) {
     }
@@ -95,7 +95,7 @@ final class ProjectInfo {
         return byTeam;
     }
 
-    private static JsonElement get(String api, String path, List<String> ids) throws Exception {
+    static JsonElement get(String api, String path, List<String> ids) throws Exception {
         JsonArray array = new JsonArray();
         ids.forEach(array::add);
         HttpRequest request = HttpRequest.newBuilder(URI.create(api + path + "?ids=" + URLEncoder.encode(array.toString(), StandardCharsets.UTF_8)))

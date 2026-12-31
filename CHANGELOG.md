@@ -1,4 +1,5 @@
 ## [Unreleased]
+- Fixed Prism Launcher and its forks showing an unknown provider for mods OneClient installed or updated, by keeping the launcher's `mods/.index` metadata up to date
 - Fixed mod files that were replaced, deleted, or renamed by hand during a download being overwritten, deleted, or brought back
 - Fixed a bundled mod disappearing until the next check when its entry in the bundle changed but its file did not
 - Added links to Discord, the source code, and the issue tracker to the mod's metadata

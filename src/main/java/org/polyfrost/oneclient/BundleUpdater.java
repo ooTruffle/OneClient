@@ -129,6 +129,9 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
     private final Map<String, Mod> readMods = new HashMap<>();
     private final List<Notice> notices = new ArrayList<>();
     private int changes;
+    private final Set<String> takenOut = new HashSet<>();
+    // null for a jar Modrinth does not know
+    private final Map<String, JsonObject> versionsBySha1 = new HashMap<>();
     private boolean restartNoticed;
     boolean exitHookAdded;
     Predicate<Path> locked = path -> false;
@@ -291,6 +294,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
 
         boolean sameMods = nothingQueued && state.pending.isEmpty() && changes == changesBefore;
         commit();
+        if (check || !sameMods) syncIndex(sameMods ? mods : scanMods());
 
         if (check) {
             projects = ProjectInfo.refresh(modrinthApi, modrinthProjects(), projects, dir.resolve("projects.json"));
@@ -1029,6 +1033,138 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         }
         if (want != null && !Files.exists(staged(want))) throw new NoSuchFileException(staged(want).toString());
         state.pending.put(path, next);
+        if (want == null && path.startsWith("mods/")) takenOut.add(jarName(path));
+    }
+
+    private static String jarName(String path) {
+        return Planner.basePath(path.substring("mods/".length()));
+    }
+
+    /** Queued like the jars, so metadata never changes while the jar it is about still waits for the game to close. */
+    private void syncIndex(Map<String, String> mods) throws InterruptedException {
+        if (!PrismIndex.usedBy(game)) return;
+        try {
+            Map<String, String> jars = new TreeMap<>();
+            mods.keySet().stream().sorted(Comparator.comparing((String path) -> path.endsWith(DISABLED)))
+                .forEach(path -> jars.putIfAbsent(jarName(path), path));
+            state.indexed.keySet().retainAll(jars.keySet());
+
+            List<PrismIndex.Entry> entries = readIndex();
+            Set<String> current = new HashSet<>();
+            Set<String> described = new HashSet<>();
+            for (PrismIndex.Entry entry : entries) {
+                String jar = entry.filename() == null ? null : jars.get(entry.filename());
+                if (jar == null) continue;
+                String sha1 = mods.get(jar);
+                if (!sha1.equals(state.indexed.get(entry.filename())) && !entry.describes(content(jar), sha1)) continue;
+                state.indexed.put(entry.filename(), sha1);
+                described.add(entry.filename());
+                current.add(entry.path().toLowerCase(Locale.ROOT));
+            }
+
+            Set<String> dropped = new HashSet<>();
+            for (PrismIndex.Entry entry : entries) {
+                if (entry.filename() != null && !jars.containsKey(entry.filename()) && takenOut.contains(entry.filename())) dropped.add(entry.path());
+            }
+            List<String> undescribed = jars.entrySet().stream().filter(e -> !described.contains(e.getKey()))
+                .sorted(Comparator.comparing(e -> e.getValue().endsWith(DISABLED))).map(Map.Entry::getKey).toList();
+            try {
+                writeIndex(undescribed, jars, mods, entries, current, dropped);
+            } catch (Exception e) {
+                if (e instanceof InterruptedException interrupted) throw interrupted;
+                LOG.warn("Could not look up your mods for the launcher's metadata; trying again next check", e);
+            }
+            for (String path : dropped) queueIndex(path, null);
+            commit();
+        } catch (IOException | RuntimeException e) {
+            LOG.warn("Could not update the launcher's mod metadata", e);
+        }
+    }
+
+    private void writeIndex(List<String> names, Map<String, String> jars, Map<String, String> mods, List<PrismIndex.Entry> entries,
+                            Set<String> current, Set<String> dropped) throws Exception {
+        Set<String> unknown = names.stream().map(name -> mods.get(jars.get(name)))
+            .filter(sha1 -> !versionsBySha1.containsKey(sha1)).collect(Collectors.toSet());
+        if (!unknown.isEmpty()) {
+            JsonObject versions = modrinthVersions(unknown);
+            unknown.forEach(sha1 -> versionsBySha1.put(sha1, versions.get(sha1) instanceof JsonObject version ? version : null));
+        }
+        Map<String, JsonObject> found = new LinkedHashMap<>();
+        for (String name : names) {
+            JsonObject version = versionsBySha1.get(mods.get(jars.get(name)));
+            if (version != null && string(version, "project_id") != null) found.put(name, version);
+        }
+        Map<String, JsonObject> details = new HashMap<>();
+        List<String> ids = found.values().stream().map(version -> string(version, "project_id")).distinct().toList();
+        for (int i = 0; i < ids.size(); i += ProjectInfo.IDS_PER_REQUEST) {
+            List<String> batch = ids.subList(i, Math.min(ids.size(), i + ProjectInfo.IDS_PER_REQUEST));
+            for (JsonElement project : ProjectInfo.get(modrinthApi, "/v2/projects", batch).getAsJsonArray()) {
+                details.put(string(project.getAsJsonObject(), "id"), project.getAsJsonObject());
+            }
+        }
+
+        for (Map.Entry<String, JsonObject> entry : found.entrySet()) {
+            String name = entry.getKey();
+            JsonObject version = entry.getValue();
+            String id = string(version, "project_id");
+            JsonObject project = details.get(id);
+            if (project == null) continue;
+            String sha1 = mods.get(jars.get(name));
+            // what this jar's metadata takes the place of
+            List<PrismIndex.Entry> old = entries.stream().filter(e -> !current.contains(e.path().toLowerCase(Locale.ROOT))
+                && (name.equals(e.filename()) || id.equals(e.project()) && (e.filename() == null || !jars.containsKey(e.filename())))).toList();
+            String toml = PrismIndex.write(name, sha1, version, project,
+                old.stream().anyMatch(e -> e.locked() && id.equals(e.project())));
+            if (toml == null) continue;
+            String slug = string(project, "slug");
+            if (slug == null || !slug.matches("[\\w!@$()+,'-][\\w!@$().+,'-]*")) slug = id;
+            String path = indexPath(slug, entries);
+            // another version of the mod is there too, usually switched off
+            if (current.contains(path.toLowerCase(Locale.ROOT))) path = indexPath(slug + "-" + string(version, "id"), entries);
+            if (!queueIndex(path, toml)) continue;
+            current.add(path.toLowerCase(Locale.ROOT));
+            state.indexed.put(name, sha1);
+            old.forEach(e -> dropped.add(e.path()));
+            dropped.remove(path);
+        }
+    }
+
+    private static String indexPath(String slug, List<PrismIndex.Entry> entries) {
+        String path = PrismIndex.DIR + "/" + slug + PrismIndex.SUFFIX;
+        return entries.stream().map(PrismIndex.Entry::path).filter(path::equalsIgnoreCase).findFirst().orElse(path);
+    }
+
+    private List<PrismIndex.Entry> readIndex() throws IOException {
+        Set<String> paths = new TreeSet<>(state.pending.keySet());
+        Path index = game.resolve(PrismIndex.DIR);
+        if (Files.isDirectory(index)) {
+            try (Stream<Path> files = Files.list(index)) {
+                files.filter(Files::isRegularFile).forEach(file -> paths.add(PrismIndex.DIR + "/" + file.getFileName()));
+            }
+        }
+        List<PrismIndex.Entry> entries = new ArrayList<>();
+        for (String path : paths) {
+            if (!path.startsWith(PrismIndex.DIR + "/") || !path.endsWith(PrismIndex.SUFFIX) || !exists(path)) continue;
+            entries.add(PrismIndex.read(path, new String(Files.readAllBytes(content(path)), StandardCharsets.UTF_8)));
+        }
+        return entries;
+    }
+
+    private boolean queueIndex(String path, String toml) {
+        try {
+            String sha1 = null;
+            if (toml != null) {
+                byte[] bytes = toml.getBytes(StandardCharsets.UTF_8);
+                sha1 = hex(digest().digest(bytes));
+                Files.createDirectories(staged(sha1).getParent());
+                writeAtomic(staged(sha1), bytes);
+            }
+            put(path, sha1(resolve(path)), sha1);
+            return true;
+        } catch (IOException e) {
+            LOG.warn("Could not update {}", path, e);
+            return false;
+        }
     }
 
     private void commit() throws IOException, InterruptedException {
@@ -1264,6 +1400,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
             + String.join(", ", missing) + ", which is off or missing. Turn that mod back on to get it.", List.of());
         commit();
         finishAfterExit();
+        syncIndex(scanMods());
         noticeRestart();
     }
 
