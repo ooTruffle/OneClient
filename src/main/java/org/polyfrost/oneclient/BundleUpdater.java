@@ -1052,17 +1052,21 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
             List<PrismIndex.Entry> entries = readIndex();
             Set<String> current = new HashSet<>();
             Set<String> described = new HashSet<>();
+            Set<String> dropped = new HashSet<>();
             for (PrismIndex.Entry entry : entries) {
                 String jar = entry.filename() == null ? null : jars.get(entry.filename());
                 if (jar == null) continue;
                 String sha1 = mods.get(jar);
+                if (PrismIndex.ONECLIENT.equals(entry.project()) && !entry.describes(content(jar), sha1)) {
+                    dropped.add(entry.path());
+                    continue;
+                }
                 if (!sha1.equals(state.indexed.get(entry.filename())) && !entry.describes(content(jar), sha1)) continue;
                 state.indexed.put(entry.filename(), sha1);
                 described.add(entry.filename());
                 current.add(entry.path().toLowerCase(Locale.ROOT));
             }
 
-            Set<String> dropped = new HashSet<>();
             for (PrismIndex.Entry entry : entries) {
                 if (entry.filename() != null && !jars.containsKey(entry.filename()) && takenOut.contains(entry.filename())) dropped.add(entry.path());
             }
@@ -1154,7 +1158,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
             for (JsonElement element : ProjectInfo.get(modrinthApi, "/v2/projects", batch).getAsJsonArray()) {
                 JsonObject project = element.getAsJsonObject();
                 String slug = string(project, "slug");
-                if (slug == null || !lists(project, "loaders", UserModUpdater.LOADER) || !lists(project, "game_versions", mcVersion)) continue;
+                if (slug == null || PrismIndex.ONECLIENT.equals(string(project, "id")) || !lists(project, "loaders", UserModUpdater.LOADER) || !lists(project, "game_versions", mcVersion)) continue;
                 List<String> matching = own.keySet().stream().filter(sha1 -> own.get(sha1)[0].equalsIgnoreCase(slug)).toList();
                 if (matching.isEmpty()) continue;
                 for (JsonElement candidate : userMods.versions(string(project, "id"), mcVersion)) {

@@ -23,6 +23,8 @@ import static org.polyfrost.oneclient.BundleUpdater.string;
 final class PrismIndex {
     static final String DIR = Deleter.INDEX;
     static final String SUFFIX = ".pw.toml";
+    /** OneClient on Modrinth. A build of it that is not from there stays unknown, or the launcher would update it to the official one. */
+    static final String ONECLIENT = "tk06RdIN";
 
     /** {@code filename} never ends in .disabled: the launcher looks a switched off jar up by its enabled name. */
     record Entry(String path, String filename, String hashFormat, String hash, String project, boolean locked) {

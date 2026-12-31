@@ -1,5 +1,5 @@
 ## [Unreleased]
-- Fixed Prism Launcher and its forks showing an unknown provider for mods OneClient installed or updated, by keeping the launcher's `mods/.index` metadata up to date. A build that is not on Modrinth itself counts as the Modrinth version with the same mod id and version number
+- Fixed Prism Launcher and its forks showing an unknown provider for mods OneClient installed or updated, by keeping the launcher's `mods/.index` metadata up to date. A build that is not on Modrinth itself counts as the Modrinth version with the same mod id and version number, except for OneClient itself
 - Fixed an old switched-off copy of a mod being updated to the version that is already installed, which Prism Launcher then renamed to `.duplicate`
 - Fixed mod files that were replaced, deleted, or renamed by hand during a download being overwritten, deleted, or brought back
 - Fixed a bundled mod disappearing until the next check when its entry in the bundle changed but its file did not

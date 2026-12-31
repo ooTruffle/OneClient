@@ -2346,9 +2346,13 @@ class BundleRunTest {
     }
 
     private void serveVersionMatch(String mc) {
-        routes.put("/v2/projects", ("[{\"id\":\"P\",\"slug\":\"mine\",\"title\":\"Mine\",\"loaders\":[\"" + UserModUpdater.LOADER
+        serveVersionMatch(mc, "P");
+    }
+
+    private void serveVersionMatch(String mc, String id) {
+        routes.put("/v2/projects", ("[{\"id\":\"" + id + "\",\"slug\":\"mine\",\"title\":\"Mine\",\"loaders\":[\"" + UserModUpdater.LOADER
             + "\"],\"game_versions\":[\"" + mc + "\"]}]").getBytes(StandardCharsets.UTF_8));
-        serveProject("P", Stream.of("v2", "v1").map(v -> "{\"id\":\"" + v + "\",\"project_id\":\"P\",\"version_number\":\"" + v
+        serveProject(id, Stream.of("v2", "v1").map(v -> "{\"id\":\"" + v + "\",\"project_id\":\"" + id + "\",\"version_number\":\"" + v
             + "\",\"files\":[{\"hashes\":{\"sha1\":\"official\"},\"url\":\"https://cdn/x.jar\",\"primary\":true}]}").toArray(String[]::new));
     }
 
@@ -2378,5 +2382,26 @@ class BundleRunTest {
         Files.write(mods("mine.jar"), jar("mine", "3"));
         run(true);
         assertEquals(Set.of(), indexFiles());
+    }
+
+    @Test
+    void anUnofficialBuildOfOneClientStaysUnknown() throws Exception {
+        prism();
+        byte[] mine = userJar();
+        serveVersionMatch(MC, PrismIndex.ONECLIENT);
+        run(true);
+        assertEquals(Set.of(), indexFiles(), "it is not matched by version");
+
+        Files.writeString(index("oneclient"), "filename = 'mine.jar'\n[download]\nhash-format = 'sha1'\nhash = 'official'\n[update.modrinth]\nmod-id = '"
+            + PrismIndex.ONECLIENT + "'\n");
+        BundleUpdater updater = updater();
+        updater.state.indexed.put("mine.jar", sha1(mine));
+        updater.run(true);
+        assertEquals(Set.of(), indexFiles(), "metadata of the official build is taken away");
+
+        serveInstalled(known(mine, PrismIndex.ONECLIENT, "v1"));
+        run(true);
+        run(true);
+        assertEquals("mine.jar", indexed("mine").filename(), "the official build has it");
     }
 }
