@@ -2321,4 +2321,27 @@ class BundleRunTest {
         Files.writeString(game.resolve("instance/instance.cfg"), "");
         assertTrue(PrismIndex.usedBy(instance));
     }
+
+    @Test
+    void aSwitchedOffOldCopyIsNotUpdatedToTheJarBesideIt() throws Exception {
+        byte[] old = jar("mine", "1"), newer = jar("mine", "2");
+        publish("one.mrpack", new Shipped("mods/mine-2.jar", "mine", newer, true, "P", true));
+        Files.createDirectories(game.resolve("mods"));
+        Files.write(mods("mine-1.jar.disabled"), old);
+        serveUserUpdate(old, newer);
+        setMode(UpdateMode.AUTOMATIC);
+        BundleUpdater updater = run(true);
+        assertEquals(Set.of("mine-1.jar.disabled", "mine-2.jar"), contents().keySet(), "by name");
+
+        updater.state.userUpdates = List.of();
+        routes.put("/v2/version_files/update", ("{\"" + sha1(old) + "\":{\"id\":\"v2\",\"project_id\":\"P\",\"version_number\":\"2\","
+            + "\"date_published\":\"2025-06-01T00:00:00Z\",\"files\":[{\"hashes\":{\"sha1\":\"" + sha1(newer) + "\"}}]}}").getBytes(StandardCharsets.UTF_8));
+        setMode(UpdateMode.PROMPT);
+        updater = run(true);
+        assertEquals(List.of(), updater.snapshot(false).userUpdates(), "it is not even offered");
+
+        Files.delete(mods("mine-2.jar"));
+        updater = run(true);
+        assertEquals(1, updater.snapshot(false).userUpdates().size(), "a switched off mod on its own still gets updates");
+    }
 }

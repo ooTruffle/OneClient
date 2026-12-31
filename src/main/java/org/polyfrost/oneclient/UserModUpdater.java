@@ -59,6 +59,10 @@ public final class UserModUpdater {
     }
 
     public Check check(List<Jar> jars, String mcVersion, Map<String, String> declined, List<UserUpdate> previous, Duration budget) {
+        return check(jars, Set.of(), mcVersion, declined, previous, budget);
+    }
+
+    Check check(List<Jar> jars, Set<String> present, String mcVersion, Map<String, String> declined, List<UserUpdate> previous, Duration budget) {
         if (jars.isEmpty()) return new Check(List.of(), true);
         long deadline = System.nanoTime() + budget.toNanos();
         try {
@@ -88,6 +92,8 @@ public final class UserModUpdater {
                 String latestId = latest.get("id").getAsString();
                 if (latestId.equals(installed.get("id").getAsString()) || latestId.equals(declined.get(jar.sha1()))) continue;
                 if (!newer(installed, latest)) continue;
+                // a switched off copy would end up beside the same jar, which Prism Launcher renames to .duplicate
+                if (jar.path().endsWith(DISABLED) && ships(latest, present)) continue;
                 offers.add(new Offer(jar, installed, latest));
             }
             Map<String, String> titles = titles(offers, deadline);
@@ -104,9 +110,9 @@ public final class UserModUpdater {
             return new Check(updates, true);
         } catch (Exception e) {
             LOG.debug("User mod update check skipped, Modrinth unreachable", e);
-            Set<String> present = new HashSet<>();
-            jars.forEach(j -> present.add(j.sha1()));
-            return new Check(previous.stream().filter(u -> present.contains(u.hash())).toList(), false);
+            Set<String> own = new HashSet<>();
+            jars.forEach(j -> own.add(j.sha1()));
+            return new Check(previous.stream().filter(u -> own.contains(u.hash())).toList(), false);
         }
     }
 
@@ -175,6 +181,14 @@ public final class UserModUpdater {
             Files.deleteIfExists(part);
         }
         return new Staged(dest, name, BundleUpdater.string(version, "project_id"), required(version));
+    }
+
+    private static boolean ships(JsonObject version, Set<String> sha1s) {
+        if (!(version.get("files") instanceof JsonArray files)) return false;
+        for (JsonElement file : files) {
+            if (file.getAsJsonObject().get("hashes") instanceof JsonObject hashes && sha1s.contains(BundleUpdater.string(hashes, "sha1"))) return true;
+        }
+        return false;
     }
 
     private static boolean newer(JsonObject installed, JsonObject latest) {

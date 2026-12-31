@@ -1336,7 +1336,7 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
         mods.forEach((path, sha1) -> {
             if (!state.files.containsKey(path)) jars.add(new Jar(path, sha1));
         });
-        Check check = userMods.check(jars, mcVersion, state.declinedUpdates, state.userUpdates,
+        Check check = userMods.check(jars, Set.copyOf(mods.values()), mcVersion, state.declinedUpdates, state.userUpdates,
             force ? UNBUDGETED_CHECK : UserModUpdater.CHECK_BUDGET);
         state.userUpdates = check.updates();
         save();
@@ -1365,6 +1365,10 @@ public final class BundleUpdater implements PreLaunchEntrypoint {
                 Staged staged = userMods.download(update, dir.resolve(Deleter.STAGING));
                 String to = "mods/" + staged.fileName();
                 resolve(to);
+                if (to.endsWith(DISABLED) && exists(Planner.basePath(to))) {
+                    LOG.info("Not updating {}: {} is already there", update.path(), Planner.basePath(to));
+                    continue;
+                }
                 if (!to.endsWith(DISABLED)) {
                     requireLoader(staged.file());
                     if (settled != null) installDependencies(staged, settled, installed, 1);
